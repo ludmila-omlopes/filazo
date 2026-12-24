@@ -244,6 +244,87 @@ test("metadata worker refreshes enriched pages and stops its chain when the queu
   assert.deepEqual(pages.slugs, ["elden-ring"]);
 });
 
+function pageFill(total, { stored = new Set(), fail = () => false, recent = [] } = {}) {
+  const slugs = Array.from({ length: total }, (_, index) => `game-${index}`);
+  const checked = [];
+  let queries = 0;
+  const db = { game: {
+    count: async () => { queries++; return total; },
+    findMany: async args => {
+      queries++;
+      assert.deepEqual(args.select, { slug: true });
+      if (args.where) return recent.map(slug => ({ slug }));
+      return slugs.slice(args.skip, args.skip + args.take).map(slug => ({ slug }));
+    },
+  } };
+  const service = load("../src/lib/game-page-cache-fill.ts", {
+    "@/lib/prisma": { prisma: db },
+    "@/lib/game-detail-cache": { fillVisitorPage: async slug => {
+      checked.push(slug);
+      if (fail(slug)) throw new Error("database unavailable");
+      if (stored.has(slug)) return false;
+      stored.add(slug);
+      return true;
+    } },
+  });
+  const run = (hour, deadline = Date.now() + 60_000) =>
+    service.fillGamePageCache({ now: new Date(Date.UTC(2026, 11, 24, hour, 2)), deadline });
+  return { run, checked, stored, service, queries: () => queries };
+}
+
+test("the four windows of a day check every game page once", async () => {
+  const f = pageFill(101);
+  for (const hour of WINDOW_HOURS) await f.run(hour);
+  assert.equal(f.checked.length, 101);
+  assert.equal(f.stored.size, 101);
+  const next = await f.run(3);
+  assert.equal(next.rebuilt, 0, "stored pages are not rebuilt");
+  assert.equal(f.queries(), 15, "three queries per window choose the pages");
+});
+
+test("a window also refills games written just before it", async () => {
+  const f = pageFill(8, { recent: ["game-7", "game-0"] });
+  await f.run(3);
+  assert.deepEqual([...f.checked].sort(), ["game-0", "game-1", "game-7"], "no game is checked twice");
+});
+
+test("one window rebuilds a bounded number of pages", async () => {
+  const f = pageFill(20_000);
+  const limit = f.service.MAX_REBUILDS_PER_WINDOW;
+  const first = await f.run(3);
+  assert.ok(first.rebuilt >= limit && first.rebuilt < limit + 10);
+  const second = await f.run(3);
+  assert.ok(second.checked > first.checked, "the next day continues past the pages already stored");
+  const late = pageFill(100);
+  assert.equal((await late.run(3, Date.now() - 1)).checked, 0, "the time budget stops the fill");
+});
+
+test("the page fill gives up when the database is unavailable", async () => {
+  const f = pageFill(4_000, { fail: () => true });
+  const result = await f.run(3);
+  assert.equal(result.rebuilt, 0);
+  assert.ok(f.checked.length < 20);
+});
+
+test("the page fill endpoint needs the cron secret", async () => {
+  let runs = 0;
+  const route = auth => load("../src/app/api/internal/game-page-cache-worker/route.ts", {
+    "@/lib/internal-worker-auth": { hasInternalWorkerAuth: () => auth },
+    "@/lib/game-page-cache-fill": { fillGamePageCache: async () => { runs++; return { rebuilt: 0 }; } },
+  });
+  const request = new Request("https://filazo.app/api/internal/game-page-cache-worker");
+  const info = console.info;
+  console.info = () => undefined;
+  try {
+    assert.equal((await route(false).GET(request)).status, 401);
+    assert.equal(runs, 0);
+    assert.equal((await route(true).GET(request)).status, 200);
+    assert.equal(runs, 1);
+  } finally {
+    console.info = info;
+  }
+});
+
 test("robots.txt turns away commercial crawlers but keeps search engines and assistants", () => {
   const robots = load("../src/app/robots.ts", { "@/lib/site-metadata": { getSiteUrl: () => new URL("https://filazo.app") } }).default();
   const blocked = robots.rules.find(rule => rule.disallow === "/");
