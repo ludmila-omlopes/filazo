@@ -5,6 +5,23 @@ export type AiEstimateConfig = {
   outputUsdPerMillionTokens: number;
 };
 
+export type AiModelRates = Pick<
+  AiEstimateConfig,
+  "inputUsdPerMillionTokens" | "outputUsdPerMillionTokens"
+>;
+
+// Used only until the current price loads: the default model's list price.
+const FALLBACK_RATES: AiModelRates = {
+  inputUsdPerMillionTokens: 0.75,
+  outputUsdPerMillionTokens: 4.5,
+};
+
+let modelRates: AiModelRates | null = null;
+
+export function setAiModelRates(rates: AiModelRates | null) {
+  modelRates = rates;
+}
+
 function readPositiveNumberEnv(name: string, fallback: number) {
   const parsed = Number(process.env[name]);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
@@ -19,11 +36,11 @@ export function getAiEstimateConfig(): AiEstimateConfig {
     ),
     inputUsdPerMillionTokens: readPositiveNumberEnv(
       "AI_ESTIMATED_INPUT_USD_PER_1M_TOKENS",
-      0.15,
+      (modelRates ?? FALLBACK_RATES).inputUsdPerMillionTokens,
     ),
     outputUsdPerMillionTokens: readPositiveNumberEnv(
       "AI_ESTIMATED_OUTPUT_USD_PER_1M_TOKENS",
-      0.6,
+      (modelRates ?? FALLBACK_RATES).outputUsdPerMillionTokens,
     ),
   };
 }

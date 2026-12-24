@@ -26,6 +26,10 @@ test("insufficient search quota is a distinct result with a precise UI message",
 
 test("spend caps and disabled features do not appear as provider failures", () => {
   assert.equal(getWebSearchStatusKey(budgetBlockedWebSearch("USER_DAILY_SPEND_LIMIT")), "libraryChat.webSpendLimit");
+  const shared = budgetBlockedWebSearch("GLOBAL_DAILY_SPEND_LIMIT");
+  assert.equal(webSearchResultSchema.safeParse(shared).success, true);
+  assert.equal(getWebSearchStatusKey(shared), "libraryChat.webGlobalLimit");
+  assert.match(shared.summary, /shared by all users.*resets at 00:00 UTC/);
   const disabled = budgetBlockedWebSearch("FEATURE_DISABLED");
   assert.equal(getWebSearchStatusKey(disabled), "libraryChat.webDisabled");
   assert.match(disabled.summary, /administrator must enable/);

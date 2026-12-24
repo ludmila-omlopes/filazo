@@ -9,6 +9,9 @@ import {
   getAiSettings,
   type AiSettingsValues,
 } from "@/lib/ai-settings";
+import { getAiEstimateConfig, type AiEstimateConfig } from "@/lib/ai-estimates";
+import { refreshAiModelRates } from "@/lib/ai-pricing";
+import { getAiGlobalDailySpendLimitUsd } from "@/lib/ai-global-budget";
 import { getSessionUserWithBeta, isAdminEmail } from "@/lib/beta-access";
 import { createTranslator, type Locale } from "@/lib/i18n";
 import { getRequestLocale } from "@/lib/request-locale";
@@ -51,31 +54,6 @@ const OUTPUT_TOKEN_SETTING_NAMES = [
   "playerProfileMaxOutputTokens",
   "storyCompletionMaxOutputTokens",
 ] as const satisfies ReadonlyArray<NumericAiSettingName>;
-
-function readPositiveNumberEnv(name: string, fallback: number) {
-  const parsed = Number(process.env[name]);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
-}
-
-function getAiEstimateConfig() {
-  return {
-    charsPerToken: readPositiveNumberEnv("AI_ESTIMATED_CHARS_PER_TOKEN", 4),
-    inputTokensPerCall: readPositiveNumberEnv(
-      "AI_ESTIMATED_INPUT_TOKENS_PER_CALL",
-      readPositiveNumberEnv("AI_ESTIMATED_INPUT_TOKENS_PER_UNIT", 1500),
-    ),
-    inputUsdPerMillionTokens: readPositiveNumberEnv(
-      "AI_ESTIMATED_INPUT_USD_PER_1M_TOKENS",
-      0.15,
-    ),
-    outputUsdPerMillionTokens: readPositiveNumberEnv(
-      "AI_ESTIMATED_OUTPUT_USD_PER_1M_TOKENS",
-      0.6,
-    ),
-  };
-}
-
-type AiEstimateConfig = ReturnType<typeof getAiEstimateConfig>;
 
 function estimateUsd({
   config,
@@ -291,8 +269,8 @@ function getAiFeatureCards(locale: Locale) {
   return [
     {
       title: localText(locale, {
-        en: "General safety cap",
-        pt: "Teto geral de seguranca",
+        en: "Per-person safety cap",
+        pt: "Teto de seguranca por pessoa",
       }),
       description: localText(locale, {
         en: "Top-level estimated dollar guardrail. Every AI feature stops for a user when this daily cap is reached.",
@@ -636,6 +614,12 @@ function AiSettingsForm({
                   pt: "O app aplica limites por funcionalidade e um teto diario em dolar por pessoa. Os valores em dolar sao estimativas; a fatura real depende do preco do provedor, tamanho do prompt, ferramentas, cobranca de audio e tokens em cache.",
                 })}
               </p>
+              <p className="mt-1 max-w-[78ch] text-xs leading-relaxed text-ink-soft">
+                {localText(locale, {
+                  en: `Shared cap for the whole app: ${formatUsd(locale, getAiGlobalDailySpendLimitUsd())} per UTC day. Model price in use, updated automatically: ${formatUsd(locale, estimateConfig.inputUsdPerMillionTokens)} input and ${formatUsd(locale, estimateConfig.outputUsdPerMillionTokens)} output per million tokens.`,
+                  pt: `Teto compartilhado do app inteiro: ${formatUsd(locale, getAiGlobalDailySpendLimitUsd())} por dia UTC. Preco do modelo em uso, atualizado automaticamente: ${formatUsd(locale, estimateConfig.inputUsdPerMillionTokens)} de entrada e ${formatUsd(locale, estimateConfig.outputUsdPerMillionTokens)} de saida por milhao de tokens.`,
+                })}
+              </p>
             </div>
             <div className="grid grid-cols-3 gap-3 text-sm max-md:grid-cols-1">
               <div className="rounded-inner border border-edge bg-canvas p-3">
@@ -799,7 +783,7 @@ export default async function AdminAiPage({
     );
   }
 
-  const aiSettings = await getAiSettings();
+  const [aiSettings] = await Promise.all([getAiSettings(), refreshAiModelRates()]);
 
   return (
     <main id="main-content" className="mx-auto grid w-full max-w-page gap-8">

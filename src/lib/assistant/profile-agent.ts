@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { getOpenAiConfig, type OpenAiConfig } from "@/lib/openai";
 import { getAiOutputLanguageInstruction } from "@/lib/ai-locale";
 import {
+  getAiBudgetMessage,
   markAiBudgetFailed,
   markAiBudgetUsed,
   reserveAiBudget,
@@ -415,7 +416,7 @@ export async function generatePlayerProfile(
     userId,
   });
   if (!budget.allowed) {
-    throw new Error(budget.message);
+    throw new Error(getAiBudgetMessage(budget, locale));
   }
 
   try {

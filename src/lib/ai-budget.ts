@@ -7,6 +7,12 @@ import {
   getAiEstimateConfig,
 } from "./ai-estimates.ts";
 import {
+  aiGlobalLimitMessage,
+  chargeAiGlobalBudget,
+  settleAiGlobalBudget,
+} from "./ai-global-budget.ts";
+import { refreshAiModelRates } from "./ai-pricing.ts";
+import {
   AI_SETTINGS_ID,
   getAiSettings,
   isAiFeatureEnabled,
@@ -32,28 +38,36 @@ type AiBudgetReservation = {
   estimatedTokens: number;
   estimatedUsd: number;
   feature: AiBudgetFeature;
+  globalBudgetKey: string;
   groupId: string;
   id: string;
   model: string | null;
   userId: string;
 };
 
-type AiBudgetReserveResult =
+type AiBudgetDenied = {
+  allowed: false;
+  message: string;
+  reason:
+    | "FEATURE_DISABLED"
+    | "GLOBAL_DAILY_SPEND_LIMIT"
+    | "USER_DAILY_SPEND_LIMIT"
+    | "FEATURE_DAILY_TOKEN_LIMIT"
+    | "FEATURE_DAILY_CALL_LIMIT"
+    | "FEATURE_DAILY_FILE_LIMIT"
+    | "FEATURE_WEEKLY_CALL_LIMIT";
+};
+
+type AiUserReserveResult =
   | {
       allowed: true;
-      reservation: AiBudgetReservation;
+      reservation: Omit<AiBudgetReservation, "globalBudgetKey">;
     }
-  | {
-      allowed: false;
-      message: string;
-      reason:
-        | "FEATURE_DISABLED"
-        | "USER_DAILY_SPEND_LIMIT"
-        | "FEATURE_DAILY_TOKEN_LIMIT"
-        | "FEATURE_DAILY_CALL_LIMIT"
-        | "FEATURE_DAILY_FILE_LIMIT"
-        | "FEATURE_WEEKLY_CALL_LIMIT";
-    };
+  | AiBudgetDenied;
+
+type AiBudgetReserveResult =
+  | { allowed: true; reservation: AiBudgetReservation }
+  | AiBudgetDenied;
 
 type BudgetUsage = {
   calls: number;
@@ -91,10 +105,20 @@ const AI_BUDGET_COUNTED_STATUSES = [
 ] as const;
 
 export class AiBudgetExceededError extends Error {
-  constructor(message: string) {
+  readonly reason: AiBudgetDenied["reason"];
+
+  constructor(message: string, reason: AiBudgetDenied["reason"]) {
     super(message);
     this.name = "AiBudgetExceededError";
+    this.reason = reason;
   }
+}
+
+/** The shared cap has a localized message; other limits keep their own. */
+export function getAiBudgetMessage(denied: AiBudgetDenied, locale: string) {
+  return denied.reason === "GLOBAL_DAILY_SPEND_LIMIT"
+    ? aiGlobalLimitMessage(locale)
+    : denied.message;
 }
 
 function getWindowStart(now: Date, windowMs: number) {
@@ -308,6 +332,7 @@ async function getAiSettingsWithClient(client: AiBudgetPrismaClient) {
 }
 
 export async function getAiBudgetUsageForUser(userId: string, now = new Date()) {
+  await refreshAiModelRates();
   const [baseSettings, usage, account] = await Promise.all([
     getAiSettings(),
     getBudgetUsage({ now, userId }),
@@ -530,7 +555,7 @@ async function reserveAiBudgetOnce({
   model?: string | null;
   now: Date;
   userId: string;
-}): Promise<AiBudgetReserveResult> {
+}): Promise<AiUserReserveResult> {
   const estimatedTokens = estimatedInputTokens + estimatedOutputTokens;
   const estimatedUsd = estimateAiCostUsd({
     inputTokens: estimatedInputTokens,
@@ -619,6 +644,44 @@ async function reserveAiBudgetOnce({
   );
 }
 
+/**
+ * Runs after the user's transaction commits, so people do not cause
+ * serialization conflicts for each other on the shared counter. Requests a
+ * personal limit already refused never reach it.
+ */
+async function applyGlobalBudget(
+  result: AiUserReserveResult,
+  now: Date,
+): Promise<AiBudgetReserveResult> {
+  if (!result.allowed) return result;
+
+  let charge: { key: string } | null = null;
+  try {
+    charge = await chargeAiGlobalBudget(result.reservation.estimatedUsd, now);
+  } finally {
+    if (!charge) {
+      // Nothing was sent to the provider, so do not use the person's allowance.
+      await prisma.assistantRun.deleteMany({
+        where: { id: result.reservation.id, status: "AI_BUDGET_RESERVED" },
+      });
+    }
+  }
+  if (!charge) {
+    console.warn("Global daily AI spend limit reached.", {
+      feature: result.reservation.feature,
+    });
+    return {
+      allowed: false,
+      reason: "GLOBAL_DAILY_SPEND_LIMIT",
+      message: aiGlobalLimitMessage("en"),
+    };
+  }
+  return {
+    allowed: true,
+    reservation: { ...result.reservation, globalBudgetKey: charge.key },
+  };
+}
+
 export async function reserveAiBudget({
   estimatedAdditionalCostUsd = 0,
   countedCalls = 1,
@@ -641,10 +704,11 @@ export async function reserveAiBudget({
   model?: string | null;
   now?: Date;
   userId: string;
-}) {
+}): Promise<AiBudgetReserveResult> {
   if (!Number.isFinite(estimatedAdditionalCostUsd) || estimatedAdditionalCostUsd < 0) {
     throw new Error("Additional AI cost must be a finite non-negative amount.");
   }
+  await refreshAiModelRates();
   const config = getAiEstimateConfig();
   const normalizedInputTokens = Math.max(
     0,
@@ -657,9 +721,10 @@ export async function reserveAiBudget({
   const normalizedCalls = Math.max(0, Math.ceil(countedCalls));
   const normalizedFiles = Math.max(0, Math.ceil(countedFiles));
 
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  let result: AiUserReserveResult | null = null;
+  for (let attempt = 0; !result && attempt < 3; attempt += 1) {
     try {
-      return await reserveAiBudgetOnce({
+      result = await reserveAiBudgetOnce({
         estimatedAdditionalCostUsd,
         countedCalls: normalizedCalls,
         countedFiles: normalizedFiles,
@@ -679,14 +744,17 @@ export async function reserveAiBudget({
     }
   }
 
-  throw new Error("Could not reserve AI budget after retrying transaction conflicts.");
+  if (!result) {
+    throw new Error("Could not reserve AI budget after retrying transaction conflicts.");
+  }
+  return applyGlobalBudget(result, now);
 }
 
 export async function markAiBudgetUsed(
   reservation: AiBudgetReservation,
   outputSummary?: Prisma.InputJsonValue,
 ) {
-  await prisma.assistantRun.updateMany({
+  const { count } = await prisma.assistantRun.updateMany({
     where: {
       id: reservation.id,
       status: "AI_BUDGET_RESERVED",
@@ -708,6 +776,23 @@ export async function markAiBudgetUsed(
       } as Prisma.InputJsonValue,
     },
   });
+
+  // Only calls with reported usage need a second write.
+  const usage = readUsageFromOutput(outputSummary);
+  if (!count || !usage) return;
+  try {
+    await settleAiGlobalBudget(
+      reservation.globalBudgetKey,
+      estimateAiCostUsd({
+        inputTokens: reservation.estimatedInputTokens,
+        outputTokens: reservation.estimatedOutputTokens,
+      }),
+      estimateAiCostUsd(usage),
+    );
+  } catch (error) {
+    // The estimate stays charged; the person's finished answer is unaffected.
+    console.error("Could not settle the global AI budget.", error);
+  }
 }
 
 export async function markAiBudgetFailed(
@@ -747,6 +832,7 @@ export async function runWithAiBudget<T>({
   feature,
   inputSummary,
   model,
+  reportedUsage,
   userId,
 }: {
   countedCalls?: number;
@@ -757,6 +843,8 @@ export async function runWithAiBudget<T>({
   feature: AiBudgetFeature;
   inputSummary?: Prisma.InputJsonValue;
   model?: string | null;
+  /** Read after execute; token counts here replace the estimate. */
+  reportedUsage?: { inputTokens: number; outputTokens: number };
   userId: string;
 }) {
   const budget = await reserveAiBudget({
@@ -770,12 +858,12 @@ export async function runWithAiBudget<T>({
     userId,
   });
   if (!budget.allowed) {
-    throw new AiBudgetExceededError(budget.message);
+    throw new AiBudgetExceededError(budget.message, budget.reason);
   }
 
   try {
     const result = await execute();
-    await markAiBudgetUsed(budget.reservation);
+    await markAiBudgetUsed(budget.reservation, reportedUsage);
     return result;
   } catch (error) {
     await markAiBudgetFailed(budget.reservation, error);

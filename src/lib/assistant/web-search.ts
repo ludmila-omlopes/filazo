@@ -27,7 +27,7 @@ const sourceSchema = z.object({
 export const webSearchResultSchema = z.object({
   status: z.enum(["ok", "unavailable", "no_sources", "limit_reached", "budget_exceeded"]),
   budgetReason: z.enum([
-    "FEATURE_DISABLED", "USER_DAILY_SPEND_LIMIT", "FEATURE_DAILY_TOKEN_LIMIT",
+    "FEATURE_DISABLED", "GLOBAL_DAILY_SPEND_LIMIT", "USER_DAILY_SPEND_LIMIT", "FEATURE_DAILY_TOKEN_LIMIT",
     "FEATURE_DAILY_CALL_LIMIT", "FEATURE_WEEKLY_CALL_LIMIT", "FEATURE_DAILY_FILE_LIMIT",
   ]).optional(),
   summary: z.string(),
@@ -39,6 +39,8 @@ export type WebSearchResult = z.infer<typeof webSearchResultSchema>;
 export function budgetBlockedWebSearch(reason: NonNullable<WebSearchResult["budgetReason"]>): WebSearchResult {
   const explanation = reason === "FEATURE_DAILY_TOKEN_LIMIT"
     ? `The user's remaining daily chat token allowance is too small to reserve this search (${WEB_SEARCH_ESTIMATED_INPUT_TOKENS + WEB_SEARCH_MAX_OUTPUT_TOKENS} tokens).`
+    : reason === "GLOBAL_DAILY_SPEND_LIMIT"
+      ? "The app's daily AI spending limit, shared by all users, has been reached."
     : reason === "USER_DAILY_SPEND_LIMIT"
       ? "The user's remaining daily AI spending allowance cannot cover this search."
       : reason === "FEATURE_DISABLED"
@@ -47,7 +49,7 @@ export function budgetBlockedWebSearch(reason: NonNullable<WebSearchResult["budg
   return {
     status: "budget_exceeded",
     budgetReason: reason,
-    summary: `${explanation} The search was NOT sent to the provider. Explain this specific limit in the user's language. This is not a web outage. Do not say the internet or search service is unavailable, do not claim to have searched, and do not question the game's existence. ${reason === "FEATURE_DISABLED" ? "An administrator must enable the feature." : "The user can retry once enough usage allowance becomes available or an administrator adjusts the limit. Do not promise a reset at midnight: usage is measured over a rolling window."}`,
+    summary: `${explanation} The search was NOT sent to the provider. Explain this specific limit in the user's language. This is not a web outage. Do not say the internet or search service is unavailable, do not claim to have searched, and do not question the game's existence. ${reason === "FEATURE_DISABLED" ? "An administrator must enable the feature." : reason === "GLOBAL_DAILY_SPEND_LIMIT" ? "This is not the user's personal limit. It resets at 00:00 UTC." : "The user can retry once enough usage allowance becomes available or an administrator adjusts the limit. Do not promise a reset at midnight: usage is measured over a rolling window."}`,
     sources: [],
   };
 }
@@ -56,6 +58,7 @@ export function getWebSearchStatusKey(result?: WebSearchResult) {
   if (result?.status === "budget_exceeded") {
     if (result.budgetReason === "FEATURE_DAILY_TOKEN_LIMIT") return "libraryChat.webTokenLimit";
     if (result.budgetReason === "USER_DAILY_SPEND_LIMIT") return "libraryChat.webSpendLimit";
+    if (result.budgetReason === "GLOBAL_DAILY_SPEND_LIMIT") return "libraryChat.webGlobalLimit";
     if (result.budgetReason === "FEATURE_DISABLED") return "libraryChat.webDisabled";
     return "libraryChat.webUsageLimit";
   }

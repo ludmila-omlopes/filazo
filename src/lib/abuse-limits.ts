@@ -10,7 +10,7 @@ type LimitResult = { allowed: true } | {
   retryAfter: number;
 };
 
-function abuseTable() {
+export function abuseTable() {
   // Prisma model queries qualify schema names, but raw queries can retain the
   // connection's default search_path (notably with hosted PostgreSQL).
   const schema = new URL(process.env.DATABASE_URL!).searchParams.get("schema") || "public";

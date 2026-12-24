@@ -2,7 +2,16 @@ import { prisma } from "./prisma";
 import { resolveCatalogGame } from "./catalog";
 import { getOpenAiConfig } from "./openai";
 import { getSyncWorkerScope } from "./steam-sync-state";
-import { searchReleaseDates } from "./calendar-release-search";
+import {
+  RELEASE_SEARCH_ESTIMATED_INPUT_TOKENS,
+  RELEASE_SEARCH_ESTIMATED_OUTPUT_TOKENS,
+  RELEASE_SEARCH_PASSES,
+  searchReleaseDates,
+} from "./calendar-release-search";
+import { estimateAiCostUsd } from "./ai-estimates";
+import { refreshAiModelRates } from "./ai-pricing";
+import { chargeAiGlobalBudget } from "./ai-global-budget";
+import { WEB_SEARCH_ESTIMATED_FEE_USD } from "./assistant/web-search";
 import { utcDay } from "./calendar-policy";
 import { canonicalizeGameTitle, normalizeTitle } from "./utils";
 
@@ -15,6 +24,16 @@ export async function runReleaseDateSearch(now = new Date()) {
   const claim = await prisma.calendarReleaseRun.createMany({ data: [{ day, scope, status: "running", model: config.model }], skipDuplicates: true });
   if (!claim.count) return { status: "already_run" };
   try {
+    // No personal budget applies here, but the shared daily cap does.
+    await refreshAiModelRates(config);
+    const charge = await chargeAiGlobalBudget(estimateAiCostUsd({
+      inputTokens: RELEASE_SEARCH_ESTIMATED_INPUT_TOKENS,
+      outputTokens: RELEASE_SEARCH_ESTIMATED_OUTPUT_TOKENS,
+    }) + RELEASE_SEARCH_PASSES * WEB_SEARCH_ESTIMATED_FEE_USD, now);
+    if (!charge) {
+      await prisma.calendarReleaseRun.update({ where: { day_scope: { day, scope } }, data: { status: "failed", finishedAt: new Date() } });
+      return { status: "ai_limit" };
+    }
     const watched = await prisma.releaseAnnouncement.findMany({
       where: { subscribers: { some: {} }, OR: [{ releaseDate: null }, { releaseDate: { gte: day } }] },
       select: { game: { select: { name: true } }, platform: true, region: true },

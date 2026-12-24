@@ -24,6 +24,7 @@ import {
   recordAssistantChatRun,
 } from "@/lib/assistant/queries";
 import {
+  getAiBudgetMessage,
   markAiBudgetFailed,
   markAiBudgetUsed,
   reserveAiBudget,
@@ -126,7 +127,7 @@ export async function POST(request: Request) {
     userId,
   });
   if (!budget.allowed) {
-    return NextResponse.json({ error: budget.message }, { status: 429 });
+    return NextResponse.json({ error: getAiBudgetMessage(budget, locale) }, { status: 429 });
   }
 
   const entries = await loadLibraryEntries(userId);
