@@ -10,6 +10,7 @@
     { "path": "/api/internal/game-discovery-worker", "schedule": "1 3,9,15,21 * * *" },
     { "path": "/api/internal/abuse-cleanup", "schedule": "2 3,9,15,21 * * *" },
     { "path": "/api/internal/calendar-refresh", "schedule": "2 3,9,15,21 * * *" },
+    { "path": "/api/internal/game-page-cache-worker", "schedule": "2 3,9,15,21 * * *" },
     { "path": "/api/internal/calendar-releases", "schedule": "2 3 * * *" }
   ]
 }

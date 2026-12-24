@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
+import { gunzipSync } from "node:zlib";
 import ts from "typescript";
 
 const require = createRequire(import.meta.url);
@@ -39,14 +40,16 @@ function fakeNextCache() {
   const stored = new Map();
   const invalidated = new Map();
   const options = [];
+  const sources = [];
   let clock = 0;
   let version = 0;
   return {
-    stored, options,
+    stored, options, sources,
     advance: seconds => { clock += seconds; },
     module: {
       unstable_cache: (fn, parts, cacheOptions) => async (...args) => {
         options.push(cacheOptions);
+        sources.push(fn.toString());
         const key = JSON.stringify([parts, args]);
         const hit = stored.get(key);
         const expired = hit && (hit.expires <= clock || hit.tags.some(tag => (invalidated.get(tag) ?? -1) >= hit.version));
@@ -69,6 +72,7 @@ function setup() {
   const publicReads = [];
   const personalReads = [];
   const relatedReads = [];
+  let relatedFailure;
   const states = { alice: "PLAYING", bob: "COMPLETED" };
   let game = publicGame();
   let failure;
@@ -115,16 +119,18 @@ function setup() {
   });
   const tags = load("../src/lib/public-game-cache.ts", { "next/cache": cache.module });
   const service = load("../src/lib/game-detail-cache.ts", {
-    "server-only": {}, "react": { cache: fn => fn }, "@/lib/prisma": { prisma: db },
+    "server-only": {}, "node:zlib": require("node:zlib"), "react": { cache: fn => fn }, "@/lib/prisma": { prisma: db },
     "@/lib/public-game-cache": tags,
     "@/lib/game-detail-queries": { ...queries, readRelatedGames: async (_db, source) => {
       relatedReads.push(source.id);
+      if (relatedFailure) throw relatedFailure;
       return [{ slug: "dark-souls", name: "Dark Souls", coverUrl: "cover", reason: { kind: "similar" } }];
     } },
     "next/cache": cache.module,
   });
   return { service, tags, cache, publicReads, personalReads, relatedReads, states,
-    setGame: value => { game = value; }, setFailure: value => { failure = value; } };
+    setGame: value => { game = value; }, setFailure: value => { failure = value; },
+    setRelatedFailure: value => { relatedFailure = value; } };
 }
 
 test("shared public cache never includes personal state, even when warmed by a signed-in user", async () => {
@@ -140,7 +146,11 @@ test("shared public cache never includes personal state, even when warmed by a s
   for (const key of ["userEntries", "userReviews", "journalEntries", "communityEntries"]) {
     assert.deepEqual(anonymous[key], []);
   }
-  for (const { json } of f.cache.stored.values()) {
+  assert.equal(f.cache.stored.size, 2);
+  for (const stored of f.cache.stored.values()) {
+    const value = JSON.parse(stored.json);
+    const json = value.startsWith("{") ? value : gunzipSync(Buffer.from(value, "base64")).toString("utf8");
+    assert.match(json, /Elden Ring/);
     assert.doesNotMatch(json, /alice|bob|private note|private review|private journal|userEntries|communityEntries/);
   }
   f.states.alice = "DROPPED";
@@ -192,7 +202,7 @@ test("member copies expire after five minutes; visitor copies wait for a write t
   await f.service.getCachedGameDetail("elden-ring", "alice");
   await f.service.getCachedGameDetail("elden-ring", null);
   await f.service.getCachedGameMetadata("elden-ring");
-  assert.equal(f.publicReads.length, 3);
+  assert.equal(f.publicReads.length, 2, "metadata comes from the visitor copy");
   assert.ok(f.cache.options.some(options => options.revalidate === 300));
   assert.ok(f.cache.options.every(options => options.revalidate === 300 || options.revalidate === false));
   assert.ok(f.cache.options.every(options => options.tags.includes("game:elden-ring")));
@@ -203,7 +213,7 @@ test("member copies expire after five minutes; visitor copies wait for a write t
   assert.equal((await f.service.getCachedGameDetail("elden-ring", null)).name, "Elden Ring",
     "crawler visits a month later still read no database");
   assert.equal((await f.service.getCachedGameMetadata("elden-ring")).name, "Elden Ring");
-  assert.equal(f.publicReads.length, 4);
+  assert.equal(f.publicReads.length, 3);
 
   f.tags.revalidateGamePage("elden-ring");
   assert.equal((await f.service.getCachedGameDetail("elden-ring", null)).name, "Updated public title");
@@ -214,18 +224,64 @@ test("revalidating one game leaves other games' visitor copies untouched", async
   const f = setup();
   await f.service.getCachedGameDetail("elden-ring", null);
   await f.service.getCachedGameDetail("hades", null);
-  await f.service.getCachedRelatedGames({ id: "hades", slug: "hades" });
+  await f.service.getCachedRelatedGames({ slug: "hades" });
   assert.equal(f.publicReads.length, 2);
-  assert.deepEqual(f.relatedReads, ["hades"]);
+  assert.equal(f.relatedReads.length, 2, "related games are stored with the page, not read again");
   f.tags.revalidateGamePage("elden-ring");
   await f.service.getCachedGameDetail("elden-ring", null);
-  await f.service.getCachedGameDetail("hades", null);
-  await f.service.getCachedRelatedGames({ id: "hades", slug: "hades" });
+  await f.service.getCachedRelatedGames({ slug: "hades" });
   assert.equal(f.publicReads.length, 3);
-  assert.deepEqual(f.relatedReads, ["hades"]);
+  assert.equal(f.relatedReads.length, 3);
   f.tags.revalidateGamePage("hades");
-  await f.service.getCachedRelatedGames({ id: "hades", slug: "hades" });
-  assert.deepEqual(f.relatedReads, ["hades", "hades"], "new related games appear after discovery publishes");
+  assert.equal((await f.service.getCachedRelatedGames({ slug: "hades" }))[0].slug, "dark-souls");
+  assert.equal(f.relatedReads.length, 4, "new related games appear after discovery publishes");
+});
+
+test("a signed-out visit uses one stored copy for metadata, page and related games", async () => {
+  const f = setup();
+  await f.service.getCachedGameMetadata("elden-ring");
+  await f.service.getCachedGameDetail("elden-ring", null);
+  await f.service.getCachedRelatedGames({ slug: "elden-ring" });
+  assert.equal(f.cache.stored.size, 1);
+  assert.equal(f.publicReads.length, 1);
+  assert.equal(f.relatedReads.length, 1);
+});
+
+test("a filled page needs no database read, and filling it again needs none either", async () => {
+  const f = setup();
+  assert.equal(await f.service.fillVisitorPage("elden-ring"), true);
+  assert.equal(await f.service.fillVisitorPage("elden-ring"), false);
+  f.setFailure(new Error("database asleep"));
+  assert.equal((await f.service.getCachedGameMetadata("elden-ring")).name, "Elden Ring");
+  assert.equal((await f.service.getCachedGameDetail("elden-ring", null)).name, "Elden Ring");
+  assert.equal((await f.service.getCachedRelatedGames({ slug: "elden-ring" })).length, 1);
+  f.setFailure(undefined);
+  f.tags.revalidateGamePage("elden-ring");
+  assert.equal(await f.service.fillVisitorPage("elden-ring"), true, "a written game is rebuilt");
+  assert.equal(await f.service.fillVisitorPage("missing"), true, "a deleted game is skipped without failing");
+});
+
+test("visitor cache keys do not depend on compiled code", async () => {
+  // unstable_cache keys include the loader's source, which bundlers rewrite.
+  const f = setup();
+  await f.service.fillVisitorPage("elden-ring");
+  assert.deepEqual(f.cache.sources, ["loadVisitorPage"]);
+});
+
+test("a page without its related games is shown but not stored", async () => {
+  const f = setup();
+  const report = console.error;
+  console.error = () => undefined;
+  try {
+    f.setRelatedFailure(new Error("discovery unavailable"));
+    assert.equal((await f.service.getCachedGameDetail("elden-ring", null)).name, "Elden Ring");
+    assert.deepEqual(await f.service.getCachedRelatedGames({ slug: "elden-ring" }), []);
+    assert.equal(f.cache.stored.size, 0);
+  } finally {
+    console.error = report;
+  }
+  f.setRelatedFailure(undefined);
+  assert.equal((await f.service.getCachedRelatedGames({ slug: "elden-ring" })).length, 1);
 });
 
 test("revalidation outside a request is ignored instead of failing the writer", () => {
