@@ -125,7 +125,11 @@ export async function POST(request: Request) {
     }
     return NextResponse.json(result, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
-    if (error instanceof AiBudgetExceededError) return NextResponse.json({ code: "AI_LIMIT" }, { status: 429 });
+    if (error instanceof AiBudgetExceededError) {
+      return NextResponse.json({
+        code: error.reason === "GLOBAL_DAILY_SPEND_LIMIT" ? "AI_GLOBAL_LIMIT" : "AI_LIMIT",
+      }, { status: 429 });
+    }
     console.error("Marketplace search failed:", error instanceof Error ? error.message : "Unknown error");
     return NextResponse.json({ code: "SEARCH_FAILED" }, { status: 502 });
   } finally {

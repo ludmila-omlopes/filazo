@@ -4,6 +4,8 @@ import { lockLibraryGame, setLibraryGameStatus, setLibraryEntryStatus, upsertLib
 
 import { hasProAccess } from "@/lib/account-plans";
 import { getPlanAccount, proAccountWhere } from "@/lib/plan-access";
+import { AiBudgetExceededError } from "@/lib/ai-budget";
+import { aiGlobalLimitMessage } from "@/lib/ai-global-budget";
 import { ABUSE_LIMITS } from "@/lib/abuse-policy";
 import { checkActionAbuse } from "@/lib/abuse-request";
 
@@ -1336,6 +1338,9 @@ export async function importPhotoCatalogAction(formData: FormData) {
     });
     importedCount = result.importedCount;
   } catch (error) {
+    if (error instanceof AiBudgetExceededError && error.reason === "GLOBAL_DAILY_SPEND_LIMIT") {
+      return { error: aiGlobalLimitMessage(locale) };
+    }
     console.warn("Photo catalog import failed.", { kind: error instanceof Error ? error.name : "unknown" });
     return { error: t("profileAction.photoImportFailed") };
   }

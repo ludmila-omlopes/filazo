@@ -157,6 +157,11 @@ Use actual JSON null for non-day dates. If nothing is verified, return {"release
   } };
 }
 
+// Matches the bounded query list in searchReleaseDates.
+export const RELEASE_SEARCH_PASSES = 6;
+export const RELEASE_SEARCH_ESTIMATED_INPUT_TOKENS = 10_000 * RELEASE_SEARCH_PASSES;
+export const RELEASE_SEARCH_ESTIMATED_OUTPUT_TOKENS = 4_000 * RELEASE_SEARCH_PASSES;
+
 export async function searchReleaseDates(config: OpenAiConfig, now = new Date(), watched: string[] = []) {
   if (config.provider === "compatible") throw new Error("Release search needs web search support");
   // One broad query routinely over-represents whichever platform has the

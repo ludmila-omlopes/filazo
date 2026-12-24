@@ -11,6 +11,7 @@ const copy = {
     region: "Região da loja", search: "Buscar lojas e preços", refresh: "Atualizar preços", searching: "Pesquisando lojas e pré-vendas…",
     empty: "Não encontrei páginas de lojas para esse jogo nesta região. Confira o título ou tente outra região.",
     unavailable: "A busca de lojas não está configurada. Você pode informar o preço manualmente.",
+    globalLimit: "O filazo atingiu o limite diário de IA, compartilhado por todas as pessoas. A busca volta às 00:00 UTC (21h em Brasília). Você pode informar o preço manualmente.",
     limit: "A busca está desativada ou o limite de IA foi atingido. Você pode informar o preço manualmente.",
     error: "Não foi possível consultar as lojas agora. Tente novamente ou informe o preço manualmente.",
     unauthorized: "Entre na sua conta para pesquisar lojas.", refreshLimit: "Este jogo já atingiu o limite de atualizações nas últimas 24 horas. Consulte os dados atuais e tente novamente mais tarde.", refreshing: "Outra atualização deste jogo já está em andamento…",
@@ -27,6 +28,7 @@ const copy = {
     region: "Store region", search: "Find stores and prices", refresh: "Update prices", searching: "Searching stores and preorders…",
     empty: "No store pages found for this game in this region. Check the title or try another region.",
     unavailable: "Store search is not configured. You can enter a price manually.",
+    globalLimit: "filazo has reached its daily AI limit, which everyone shares. Search comes back at 00:00 UTC. You can enter a price manually.",
     limit: "Search is disabled or the AI limit was reached. You can enter a price manually.",
     error: "Could not search stores right now. Try again or enter a price manually.",
     unauthorized: "Sign in to search stores.", refreshLimit: "This game has reached its refresh limit for the last 24 hours. Check the current data and try again later.", refreshing: "Another refresh for this game is already in progress…",
@@ -94,6 +96,7 @@ function MarketplaceResults({ gameId, initialResult, input, onUsePrice }: { game
       if (!response.ok) {
         const payload = await response.json().catch(() => ({}));
         const message = payload.code === "NOT_CONFIGURED" ? text.unavailable
+          : payload.code === "AI_GLOBAL_LIMIT" ? text.globalLimit
           : payload.code === "AI_LIMIT" ? text.limit
           : payload.code === "GAME_REFRESH_LIMIT" ? text.refreshLimit
           : payload.code === "UNAUTHORIZED" ? text.unauthorized : text.error;

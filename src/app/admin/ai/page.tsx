@@ -9,6 +9,7 @@ import {
   getAiSettings,
   type AiSettingsValues,
 } from "@/lib/ai-settings";
+import { getAiGlobalDailySpendLimitUsd } from "@/lib/ai-global-budget";
 import { getSessionUserWithBeta, isAdminEmail } from "@/lib/beta-access";
 import { createTranslator, type Locale } from "@/lib/i18n";
 import { getRequestLocale } from "@/lib/request-locale";
@@ -291,8 +292,8 @@ function getAiFeatureCards(locale: Locale) {
   return [
     {
       title: localText(locale, {
-        en: "General safety cap",
-        pt: "Teto geral de seguranca",
+        en: "Per-person safety cap",
+        pt: "Teto de seguranca por pessoa",
       }),
       description: localText(locale, {
         en: "Top-level estimated dollar guardrail. Every AI feature stops for a user when this daily cap is reached.",
@@ -634,6 +635,12 @@ function AiSettingsForm({
                 {localText(locale, {
                   en: "The app enforces feature-specific limits and a daily dollar cap per person. Dollar values are estimates; actual invoices depend on provider pricing, prompt size, tools, audio billing, and cached tokens.",
                   pt: "O app aplica limites por funcionalidade e um teto diario em dolar por pessoa. Os valores em dolar sao estimativas; a fatura real depende do preco do provedor, tamanho do prompt, ferramentas, cobranca de audio e tokens em cache.",
+                })}
+              </p>
+              <p className="mt-1 max-w-[78ch] text-xs leading-relaxed text-ink-soft">
+                {localText(locale, {
+                  en: `Shared cap for the whole app: ${formatUsd(locale, getAiGlobalDailySpendLimitUsd())} per UTC day. Change it with AI_GLOBAL_DAILY_SPEND_LIMIT_USD in the deployment environment.`,
+                  pt: `Teto compartilhado do app inteiro: ${formatUsd(locale, getAiGlobalDailySpendLimitUsd())} por dia UTC. Altere em AI_GLOBAL_DAILY_SPEND_LIMIT_USD no ambiente de deploy.`,
                 })}
               </p>
             </div>
