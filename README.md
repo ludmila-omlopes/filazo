@@ -295,11 +295,13 @@ Run `npm run test:calendar` with a PostgreSQL `DATABASE_URL` for isolated schema
 
 ### Shared daily AI cap
 
-`AI_GLOBAL_DAILY_SPEND_LIMIT_USD` caps the estimated AI spend of the whole app per UTC day, on top of the per-person limits. The default of USD 0.50 is a suggested starting point, not a measured value. `0` stops all budgeted AI calls; an invalid value uses the default. Change it in the deployment environment and redeploy.
+`AI_GLOBAL_DAILY_SPEND_LIMIT_USD` caps the estimated AI spend of the whole app per UTC day, on top of the per-person limits. The default is USD 0.50. `0` stops all budgeted AI calls; an invalid value uses the default. Change it in the deployment environment and redeploy.
 
 The cap uses one row per day and environment in the existing `AbuseLimitBucket` table, so it needs no migration. An allowed call adds one atomic write, without reading other people's records, and calls that report token usage add a second write that replaces the estimate. Requests refused by a personal limit never reach the shared counter. When the cap is reached, chat, player profile, photo import and store search say so and give the reset time; the assistant summary, next picks and synopsis translation use their existing fallbacks, and voice notes are saved without a transcript.
 
-Amounts are estimates based on `AI_ESTIMATED_INPUT_USD_PER_1M_TOKENS` and `AI_ESTIMATED_OUTPUT_USD_PER_1M_TOKENS`. Set both to the real price of the configured model, or real spend can exceed the cap. A spending limit in the provider's account is still the only hard stop on the invoice. Run `npm run test:ai-global-budget` with a PostgreSQL `DATABASE_URL` to check the counter in an isolated schema.
+Token prices need no configuration. The app reads the configured model's price from OpenRouter's [model catalog](https://openrouter.ai/docs/guides/overview/models) once a day, also when calls go directly to OpenAI, and only the model name is sent in that case. If the lookup fails, it keeps the last known price or uses the list price of `gpt-5.4-mini`, and tries again after ten minutes. `AI_ESTIMATED_INPUT_USD_PER_1M_TOKENS` and `AI_ESTIMATED_OUTPUT_USD_PER_1M_TOKENS` are optional overrides for models missing from the catalog. These prices also apply to the per-person spend limit and the admin estimates.
+
+Amounts are still estimates: audio, images and calls that report no token usage can cost more or less. A spending limit in the provider's account is still the only hard stop on the invoice. Run `npm run test:ai-global-budget` with a PostgreSQL `DATABASE_URL` to check the counter in an isolated schema.
 
 ### Administrator platform dashboard
 

@@ -2,8 +2,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { abuseBucketKey, abuseTable } from "./abuse-limits.ts";
 import { prisma } from "./prisma.ts";
 
-// Suggested starting point, not a measured value. Override it per environment
-// with AI_GLOBAL_DAILY_SPEND_LIMIT_USD.
+// AI_GLOBAL_DAILY_SPEND_LIMIT_USD overrides this per environment.
 export const DEFAULT_AI_GLOBAL_DAILY_SPEND_LIMIT_USD = 0.5;
 // Keeps the micro-dollar counter inside PostgreSQL's 32-bit integer range.
 const MAX_LIMIT_USD = 1000;

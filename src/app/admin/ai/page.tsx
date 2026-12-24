@@ -9,6 +9,8 @@ import {
   getAiSettings,
   type AiSettingsValues,
 } from "@/lib/ai-settings";
+import { getAiEstimateConfig, type AiEstimateConfig } from "@/lib/ai-estimates";
+import { refreshAiModelRates } from "@/lib/ai-pricing";
 import { getAiGlobalDailySpendLimitUsd } from "@/lib/ai-global-budget";
 import { getSessionUserWithBeta, isAdminEmail } from "@/lib/beta-access";
 import { createTranslator, type Locale } from "@/lib/i18n";
@@ -52,31 +54,6 @@ const OUTPUT_TOKEN_SETTING_NAMES = [
   "playerProfileMaxOutputTokens",
   "storyCompletionMaxOutputTokens",
 ] as const satisfies ReadonlyArray<NumericAiSettingName>;
-
-function readPositiveNumberEnv(name: string, fallback: number) {
-  const parsed = Number(process.env[name]);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
-}
-
-function getAiEstimateConfig() {
-  return {
-    charsPerToken: readPositiveNumberEnv("AI_ESTIMATED_CHARS_PER_TOKEN", 4),
-    inputTokensPerCall: readPositiveNumberEnv(
-      "AI_ESTIMATED_INPUT_TOKENS_PER_CALL",
-      readPositiveNumberEnv("AI_ESTIMATED_INPUT_TOKENS_PER_UNIT", 1500),
-    ),
-    inputUsdPerMillionTokens: readPositiveNumberEnv(
-      "AI_ESTIMATED_INPUT_USD_PER_1M_TOKENS",
-      0.15,
-    ),
-    outputUsdPerMillionTokens: readPositiveNumberEnv(
-      "AI_ESTIMATED_OUTPUT_USD_PER_1M_TOKENS",
-      0.6,
-    ),
-  };
-}
-
-type AiEstimateConfig = ReturnType<typeof getAiEstimateConfig>;
 
 function estimateUsd({
   config,
@@ -639,8 +616,8 @@ function AiSettingsForm({
               </p>
               <p className="mt-1 max-w-[78ch] text-xs leading-relaxed text-ink-soft">
                 {localText(locale, {
-                  en: `Shared cap for the whole app: ${formatUsd(locale, getAiGlobalDailySpendLimitUsd())} per UTC day. Change it with AI_GLOBAL_DAILY_SPEND_LIMIT_USD in the deployment environment.`,
-                  pt: `Teto compartilhado do app inteiro: ${formatUsd(locale, getAiGlobalDailySpendLimitUsd())} por dia UTC. Altere em AI_GLOBAL_DAILY_SPEND_LIMIT_USD no ambiente de deploy.`,
+                  en: `Shared cap for the whole app: ${formatUsd(locale, getAiGlobalDailySpendLimitUsd())} per UTC day. Model price in use, updated automatically: ${formatUsd(locale, estimateConfig.inputUsdPerMillionTokens)} input and ${formatUsd(locale, estimateConfig.outputUsdPerMillionTokens)} output per million tokens.`,
+                  pt: `Teto compartilhado do app inteiro: ${formatUsd(locale, getAiGlobalDailySpendLimitUsd())} por dia UTC. Preco do modelo em uso, atualizado automaticamente: ${formatUsd(locale, estimateConfig.inputUsdPerMillionTokens)} de entrada e ${formatUsd(locale, estimateConfig.outputUsdPerMillionTokens)} de saida por milhao de tokens.`,
                 })}
               </p>
             </div>
@@ -806,7 +783,7 @@ export default async function AdminAiPage({
     );
   }
 
-  const aiSettings = await getAiSettings();
+  const [aiSettings] = await Promise.all([getAiSettings(), refreshAiModelRates()]);
 
   return (
     <main id="main-content" className="mx-auto grid w-full max-w-page gap-8">

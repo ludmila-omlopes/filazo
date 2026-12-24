@@ -11,6 +11,7 @@ import {
   chargeAiGlobalBudget,
   settleAiGlobalBudget,
 } from "./ai-global-budget.ts";
+import { refreshAiModelRates } from "./ai-pricing.ts";
 import {
   AI_SETTINGS_ID,
   getAiSettings,
@@ -331,6 +332,7 @@ async function getAiSettingsWithClient(client: AiBudgetPrismaClient) {
 }
 
 export async function getAiBudgetUsageForUser(userId: string, now = new Date()) {
+  await refreshAiModelRates();
   const [baseSettings, usage, account] = await Promise.all([
     getAiSettings(),
     getBudgetUsage({ now, userId }),
@@ -706,6 +708,7 @@ export async function reserveAiBudget({
   if (!Number.isFinite(estimatedAdditionalCostUsd) || estimatedAdditionalCostUsd < 0) {
     throw new Error("Additional AI cost must be a finite non-negative amount.");
   }
+  await refreshAiModelRates();
   const config = getAiEstimateConfig();
   const normalizedInputTokens = Math.max(
     0,
@@ -829,6 +832,7 @@ export async function runWithAiBudget<T>({
   feature,
   inputSummary,
   model,
+  reportedUsage,
   userId,
 }: {
   countedCalls?: number;
@@ -839,6 +843,8 @@ export async function runWithAiBudget<T>({
   feature: AiBudgetFeature;
   inputSummary?: Prisma.InputJsonValue;
   model?: string | null;
+  /** Read after execute; token counts here replace the estimate. */
+  reportedUsage?: { inputTokens: number; outputTokens: number };
   userId: string;
 }) {
   const budget = await reserveAiBudget({
@@ -857,7 +863,7 @@ export async function runWithAiBudget<T>({
 
   try {
     const result = await execute();
-    await markAiBudgetUsed(budget.reservation);
+    await markAiBudgetUsed(budget.reservation, reportedUsage);
     return result;
   } catch (error) {
     await markAiBudgetFailed(budget.reservation, error);

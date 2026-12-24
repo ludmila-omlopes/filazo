@@ -105,6 +105,7 @@ export async function POST(request: Request) {
         });
       }
     }
+    const usage = { inputTokens: 0, outputTokens: 0 };
     const result = gameId
       ? await searchDirectMarketplaces({ gameId, input: searchInput, signal: request.signal })
       : await runWithAiBudget({
@@ -112,10 +113,11 @@ export async function POST(request: Request) {
           feature: "assistant_marketplace",
           countedCalls: MARKETPLACE_ESTIMATED_CALLS,
           model: config!.model,
-          estimatedInputTokens: 120000,
-          estimatedOutputTokens: 40000,
+          estimatedInputTokens: 80000,
+          estimatedOutputTokens: 20000,
+          reportedUsage: usage,
           inputSummary: searchInput,
-          execute: () => searchMarketplaces(searchInput, config!, request.signal),
+          execute: () => searchMarketplaces(searchInput, config!, request.signal, usage),
         });
     if (gameId && refreshToken) {
       await saveMarketplaceSnapshot(result, gameId, refreshToken);

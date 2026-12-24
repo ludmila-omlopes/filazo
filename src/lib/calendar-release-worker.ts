@@ -9,6 +9,7 @@ import {
   searchReleaseDates,
 } from "./calendar-release-search";
 import { estimateAiCostUsd } from "./ai-estimates";
+import { refreshAiModelRates } from "./ai-pricing";
 import { chargeAiGlobalBudget } from "./ai-global-budget";
 import { WEB_SEARCH_ESTIMATED_FEE_USD } from "./assistant/web-search";
 import { utcDay } from "./calendar-policy";
@@ -24,6 +25,7 @@ export async function runReleaseDateSearch(now = new Date()) {
   if (!claim.count) return { status: "already_run" };
   try {
     // No personal budget applies here, but the shared daily cap does.
+    await refreshAiModelRates(config);
     const charge = await chargeAiGlobalBudget(estimateAiCostUsd({
       inputTokens: RELEASE_SEARCH_ESTIMATED_INPUT_TOKENS,
       outputTokens: RELEASE_SEARCH_ESTIMATED_OUTPUT_TOKENS,

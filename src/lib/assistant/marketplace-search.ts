@@ -331,11 +331,20 @@ If no matching listings or confirmed subscription inclusions are found after sea
   };
 }
 
-export async function searchMarketplaces(input: MarketplaceInput, config: OpenAiConfig, signal?: AbortSignal): Promise<MarketplaceResult> {
+type TokenUsage = { inputTokens: number; outputTokens: number };
+
+function addUsage(total: TokenUsage | undefined, payload: unknown) {
+  if (!total) return;
+  const usage = record(record(payload).usage);
+  total.inputTokens += Number(usage.input_tokens ?? usage.prompt_tokens) || 0;
+  total.outputTokens += Number(usage.output_tokens ?? usage.completion_tokens) || 0;
+}
+
+export async function searchMarketplaces(input: MarketplaceInput, config: OpenAiConfig, signal?: AbortSignal, usage?: TokenUsage): Promise<MarketplaceResult> {
   // Strip obsolete platform filters, including requests from previously loaded clients.
   input = marketplaceInputSchema.parse(input);
   const searchSignal = AbortSignal.any([AbortSignal.timeout(75_000), ...(signal ? [signal] : [])]);
-  const searches = await Promise.allSettled(marketplaceSearchScopes.map((scope) => searchMarketplaceScope(input, config, scope, searchSignal)));
+  const searches = await Promise.allSettled(marketplaceSearchScopes.map((scope) => searchMarketplaceScope(input, config, scope, searchSignal, usage)));
   signal?.throwIfAborted();
   const completed = searches.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
   if (!completed.length) {
@@ -371,7 +380,7 @@ function unconfirmedOffer(offer: MarketplaceOffer, input: MarketplaceInput): Mar
   };
 }
 
-async function searchMarketplaceScope(input: MarketplaceInput, config: OpenAiConfig, scope: typeof marketplaceSearchScopes[number], searchSignal: AbortSignal): Promise<MarketplaceResult> {
+async function searchMarketplaceScope(input: MarketplaceInput, config: OpenAiConfig, scope: typeof marketplaceSearchScopes[number], searchSignal: AbortSignal, usage?: TokenUsage): Promise<MarketplaceResult> {
   const request = buildMarketplaceRequest(input, config, scope);
   const response = await fetch(request.endpoint, {
     method: "POST",
@@ -381,7 +390,9 @@ async function searchMarketplaceScope(input: MarketplaceInput, config: OpenAiCon
     cache: "no-store",
   });
   if (!response.ok) throw new Error(`Marketplace provider request failed (${response.status}).`);
-  const discovered = parseMarketplaceResponse(await response.json(), input);
+  const payload: unknown = await response.json();
+  addUsage(usage, payload);
+  const discovered = parseMarketplaceResponse(payload, input);
   if (!discovered.offers.length && !discovered.subscriptions.length) return discovered;
   const isSubscriptionScope = scope.name === "official subscription catalogs";
   const candidateUrls = new Set<string>();
@@ -434,6 +445,7 @@ The evidence field must concisely paraphrase the supporting store text in ${inpu
     });
     if (!verified.ok) throw new Error(`Marketplace verification failed (${verified.status}).`);
     const verification = record(await verified.json());
+    addUsage(usage, verification);
     const choice = record(list(verification.choices)[0]);
     // Provenance is from the server's successful page reads, never model-generated citations.
     const result = parseMarketplaceResponse({ choices: [{ ...choice, message: { ...record(choice.message), annotations: pages.map((page) => ({ type: "url_citation", url_citation: { url: page.url } })) } }] }, input);

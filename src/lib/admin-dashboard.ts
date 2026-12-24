@@ -4,6 +4,7 @@ import { isAdminEmail } from "./beta-access";
 import { utcDay } from "./platform-telemetry";
 import { getSyncWorkerScope } from "./steam-sync-state";
 import { readAdminAiSpend } from "./admin-ai-spend";
+import { refreshAiModelRates } from "./ai-pricing";
 
 const DAY = 86_400_000;
 export function dashboardDays(value: unknown): 7 | 30 | 90 {
@@ -27,6 +28,8 @@ export async function getAdminDashboard(userId: string, days: 7 | 30 | 90, now =
   const failedAi = { error: { not: null }, createdAt: range };
 
   // A consistent read snapshot; only aggregates and bounded recent lists leave PostgreSQL.
+  // Outside the transaction, which must not wait on the network.
+  await refreshAiModelRates();
   return prisma.$transaction(async (db) => {
     // Prisma qualifies model queries, but raw SQL needs the same configured schema.
     // Transaction-local and identifier-quoted, including isolated QA schemas.
