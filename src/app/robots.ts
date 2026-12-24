@@ -12,6 +12,8 @@ const BLOCKED_CRAWLERS = [
   "meta-externalagent",
   "ExaSearchBot",
   "Bytespider",
+  "SERankingBacklinksBot",
+  "SERankingPCFBot",
 ];
 
 export default function robots(): MetadataRoute.Robots {
